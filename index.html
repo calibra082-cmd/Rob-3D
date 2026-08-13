@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>RoboCop vs Zumbis 3D - Jogo Web</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #050508;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #game-container {
+            width: 100%;
+            height: 100%;
+            position: relative;
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        /* UI Overlay */
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #00f3ff;
+            font-family: monospace;
+            font-size: 16px;
+            text-shadow: 0 0 8px rgba(0, 243, 255, 0.6);
+            pointer-events: none;
+        }
+        /* Controles Touch Movimento */
+        .touch-controls {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            display: grid;
+            grid-template-columns: repeat(3, 60px);
+            grid-template-rows: repeat(3, 60px);
+            gap: 10px;
+            z-index: 10;
+        }
+        /* Botão de Ataque / Laser */
+        .action-controls {
+            position: absolute;
+            bottom: 40px;
+            right: 40px;
+            z-index: 10;
+        }
+        .btn-fire {
+            width: 90px;
+            height: 90px;
+            border-radius: 50%;
+            background: rgba(255, 0, 51, 0.3);
+            border: 3px solid #ff0033;
+            color: #ff0033;
+            font-size: 16px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 0 15px rgba(255, 0, 51, 0.4);
+            touch-action: manipulation;
+        }
+        .btn-fire:active {
+            background: rgba(255, 0, 51, 0.7);
+            box-shadow: 0 0 25px rgba(255, 0, 51, 0.9);
+        }
+
+        .btn-ctrl {
+            background: rgba(0, 243, 255, 0.15);
+            border: 2px solid #00f3ff;
+            border-radius: 12px;
+            color: #00f3ff;
+            font-size: 22px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            touch-action: manipulation;
+            box-shadow: 0 0 10px rgba(0, 243, 255, 0.2);
+            transition: background 0.1s;
+        }
+        .btn-ctrl:active {
+            background: rgba(0, 243, 255, 0.5);
+            box-shadow: 0 0 15px rgba(0, 243, 255, 0.6);
+        }
+        .btn-up { grid-column: 2; grid-row: 1; }
+        .btn-left { grid-column: 1; grid-row: 2; }
+        .btn-down { grid-column: 2; grid-row: 3; }
+        .btn-right { grid-column: 3; grid-row: 2; }
+
+        @media (min-width: 1024px) {
+            .touch-controls, .action-controls {
+                opacity: 0.8;
+            }
+        }
+    </style>
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="ui">
+            <h1>DETROIT POLICE - UNIT 01</h1>
+            <p>Status: PURGING INFECTED</p>
+            <p>Zumbis Eliminados: <span id="score" style="color: #ff0033;">0</span></p>
+            <p style="font-size: 11px; color: #888; margin-top: 5px;">Movimento: WASD/Setas | Laser: ESPAÇO ou Botão FOGO</p>
+        </div>
+
+        <!-- Botões Virtuais de Movimento -->
+        <div class="touch-controls">
+            <div class="btn-ctrl btn-up" id="btn-up">▲</div>
+            <div class="btn-ctrl btn-left" id="btn-left">◄</div>
+            <div class="btn-ctrl btn-down" id="btn-down">▼</div>
+            <div class="btn-ctrl btn-right" id="btn-right">►</div>
+        </div>
+
+        <!-- Botão Virtual de Disparo -->
+        <div class="action-controls">
+            <div class="btn-fire" id="btn-fire">LASER</div>
+        </div>
+    </div>
+
+    <script>
+        // --- GERADOR DE ÁUDIO SINTETIZADO ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playLaserSound() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.15);
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.15);
+        }
+
+        function playExplosionSound() {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(120, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(20, audioCtx.currentTime + 0.2);
+            gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.2);
+        }
+
+        // --- CONFIGURAÇÃO DA CENA ---
+        const container = document.getElementById('game-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0a0a12);
+        scene.fog = new THREE.FogExp2(0x0a0a12, 0.03);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(renderer.domElement);
+
+        // --- ILUMINAÇÃO ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xddeeff, 1.2);
+        dirLight.position.set(20, 40, 20);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 1024;
+        dirLight.shadow.mapSize.height = 1024;
+        scene.add(dirLight);
+
+        const neonLight = new THREE.PointLight(0x00f3ff, 1, 15);
+        scene.add(neonLight);
+
+        // --- AMBIENTE ---
+        const floorGeo = new THREE.PlaneGeometry(120, 120);
+        const floorMat = new THREE.MeshStandardMaterial({ color: 0x111116, roughness: 0.8 });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        const grid = new THREE.GridHelper(120, 60, 0x00f3ff, 0x222233);
+        grid.position.y = 0.01;
+        scene.add(grid);
+
+        const buildingMat = new THREE.MeshStandardMaterial({ color: 0x1a1a24, roughness: 0.5 });
+        for (let i = 0; i < 30; i++) {
+            const h = Math.random() * 20 + 8;
+            const w = Math.random() * 6 + 4;
+            const d = Math.random() * 6 + 4;
+            const building = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), buildingMat);
+            let x = (Math.random() - 0.5) * 100;
+            let z = (Math.random() - 0.5) * 100;
+            if (Math.abs(x) < 15 && Math.abs(z) < 15) x += 25;
+            building.position.set(x, h / 2, z);
+            building.castShadow = true;
+            building.receiveShadow = true;
+            scene.add(building);
+        }
+
+        // --- ROBÔ (ROBOCOP) ---
+        const robot = new THREE.Group();
+        const armorMat = new THREE.MeshStandardMaterial({ color: 0x90a0b0, metalness: 0.85, roughness: 0.25 });
+        const jointMat = new THREE.MeshStandardMaterial({ color: 0x151518, metalness: 0.5, roughness: 0.6 });
+        const visorMat = new THREE.MeshBasicMaterial({ color: 0xff0033 });
+
+        const chest = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.5), armorMat);
+        chest.position.y = 1.3;
+        chest.castShadow = true;
+        robot.add(chest);
+
+        const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 0.4, 12), jointMat);
+        abdomen.position.y = 0.8;
+        robot.add(abdomen);
+
+        const headGroup = new THREE.Group();
+        headGroup.position.y = 1.85;
+        const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.45), armorMat);
+        helmet.castShadow = true;
+        headGroup.add(helmet);
+        
+        // Visor (ponto exato de saída do laser)
+        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.08, 0.05), visorMat);
+        visor.position.set(0, 0.05, 0.22);
+        headGroup.add(visor);
+        robot.add(headGroup);
+
+        const leftArmGroup = new THREE.Group();
+        leftArmGroup.position.set(0.55, 1.4, 0);
+        const leftArm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.6), armorMat);
+        leftArm.position.y = -0.3;
+        leftArmGroup.add(leftArm);
+        robot.add(leftArmGroup);
+
+        const rightArmGroup = new THREE.Group();
+        rightArmGroup.position.set(-0.55, 1.4, 0);
+        const rightArm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.6), armorMat);
+        rightArm.position.y = -0.3;
+        rightArmGroup.add(rightArm);
+        robot.add(rightArmGroup);
+
+        const leftLegGroup = new THREE.Group();
+        leftLegGroup.position.set(0.22, 0.65, 0);
+        const leftLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.7), armorMat);
+        leftLeg.position.y = -0.35;
+        leftLegGroup.add(leftLeg);
+        robot.add(leftLegGroup);
+
+        const rightLegGroup = new THREE.Group();
+        rightLegGroup.position.set(-0.22, 0.65, 0);
+        const rightLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.7), armorMat);
+        rightLeg.position.y = -0.35;
+        rightLegGroup.add(rightLeg);
+        robot.add(rightLegGroup);
+
+        scene.add(robot);
+
+        // --- LASER VISUAL ---
+        const laserMat = new THREE.MeshBasicMaterial({ color: 0xff0033 });
+        const laserLength = 40;
+        const laserGeo = new THREE.CylinderGeometry(0.03, 0.03, laserLength, 8);
+        laserGeo.rotateX(Math.PI / 2);
+        const laserMesh = new THREE.Mesh(laserGeo, laserMat);
+        laserMesh.visible = false;
+        scene.add(laserMesh);
+
+        // --- SISTEMA DE ZUMBIS ---
+        const zombies = [];
+        let score = 0;
+        const zombieMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.9 });
+        const zombieEyeMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+
+        function createZombie() {
+            const zGroup = new THREE.Group();
+            
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.3, 0.5), zombieMat);
+            body.position.y = 0.95;
+            body.castShadow = true;
+            zGroup.add(body);
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), zombieMat);
+            head.position.y = 1.8;
+            zGroup.add(head);
+
+            const eye1 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.05), zombieEyeMat);
+            eye1.position.set(0.1, 1.85, 0.23);
+            zGroup.add(eye1);
+
+            const eye2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.05), zombieEyeMat);
+            eye2.position.set(-0.1, 1.85, 0.23);
+            zGroup.add(eye2);
+
+            const angle = Math.random() * Math.PI * 2;
+            const dist = 25 + Math.random() * 20;
+            zGroup.position.set(robot.position.x + Math.cos(angle) * dist, 0, robot.position.z + Math.sin(angle) * dist);
+
+            scene.add(zGroup);
+            zombies.push(zGroup);
+        }
+
+        for (let i = 0; i < 8; i++) createZombie();
+
+        // --- CONTROLES ---
+        const input = { forward: false, backward: false, left: false, right: false };
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') input.forward = true;
+            if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') input.backward = true;
+            if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') input.left = true;
+            if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') input.right = true;
+            if (e.code === 'Space') fireLaser();
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') input.forward = false;
+            if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') input.backward = false;
+            if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') input.left = false;
+            if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') input.right = false;
+        });
+
+        function setupTouchBtn(id, key) {
+            const btn = document.getElementById(id);
+            const start = (e) => { e.preventDefault(); input[key] = true; };
+            const end = (e) => { e.preventDefault(); input[key] = false; };
+            btn.addEventListener('touchstart', start);
+            btn.addEventListener('touchend', end);
+            btn.addEventListener('mousedown', start);
+            btn.addEventListener('mouseup', end);
+            btn.addEventListener('mouseleave', end);
+        }
+
+        setupTouchBtn('btn-up', 'forward');
+        setupTouchBtn('btn-down', 'backward');
+        setupTouchBtn('btn-left', 'left');
+        setupTouchBtn('btn-right', 'right');
+
+        const btnFire = document.getElementById('btn-fire');
+        btnFire.addEventListener('touchstart', (e) => { e.preventDefault(); fireLaser(); });
+        btnFire.addEventListener('mousedown', (e) => { e.preventDefault(); fireLaser(); });
+
+        // --- CORREÇÃO DA MIRA DO LASER ---
+        let laserTimer = 0;
+        function fireLaser() {
+            playLaserSound();
+
+            const fireOrigin = new THREE.Vector3();
+            visor.getWorldPosition(fireOrigin);
+
+            const fireDir = new THREE.Vector3(0, 0, 1).applyQuaternion(robot.quaternion).normalize();
+
+            laserMesh.position.copy(fireOrigin).add(fireDir.clone().multiplyScalar(laserLength / 2));
+            laserMesh.quaternion.copy(robot.quaternion);
+            laserMesh.visible = true;
+            laserTimer = 6;
+
+            const raycaster = new THREE.Raycaster(fireOrigin, fireDir, 0, laserLength);
+            
+            let allZombieChildren = [];
+            zombies.forEach(z => {
+                allZombieChildren = allZombieChildren.concat(z.children);
+            });
+
+            const intersects = raycaster.intersectObjects(allZombieChildren);
+
+            if (intersects.length > 0) {
+                const hitChild = intersects[0].object;
+                const hitZombieIndex = zombies.findIndex(z => z.children.includes(hitChild));
+
+                if (hitZombieIndex !== -1) {
+                    const hitZombie = zombies[hitZombieIndex];
+                    playExplosionSound();
+                    scene.remove(hitZombie);
+                    zombies.splice(hitZombieIndex, 1);
+                    score += 1;
+                    document.getElementById('score').innerText = score;
+                    setTimeout(createZombie, 1200);
+                }
+            }
+        }
+
+        // --- ANIMAÇÃO E LOOP ---
+        const moveSpeed = 0.16;
+        const rotateSpeed = 0.06;
+        const zombieSpeed = 0.045;
+        let walkCycle = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            let isMoving = false;
+
+            if (input.left) robot.rotation.y += rotateSpeed;
+            if (input.right) robot.rotation.y -= rotateSpeed;
+            if (input.forward) { robot.translateZ(moveSpeed); isMoving = true; }
+            if (input.backward) { robot.translateZ(-moveSpeed * 0.7); isMoving = true; }
+
+            // Animação de caminhada
+            if (isMoving) {
+                walkCycle += 0.22;
+                const legAngle = Math.sin(walkCycle) * 0.45;
+                leftLegGroup.rotation.x = legAngle;
+                rightLegGroup.rotation.x = -legAngle;
+                leftArmGroup.rotation.x = -legAngle * 0.8;
+                rightArmGroup.rotation.x = legAngle * 0.8;
+            } else {
+                leftLegGroup.rotation.x *= 0.8;
+                rightLegGroup.rotation.x *= 0.8;
+                leftArmGroup.rotation.x *= 0.8;
+                rightArmGroup.rotation.x *= 0.8;
+            }
+
+            if (laserTimer > 0) {
+                laserTimer--;
+                if (laserTimer === 0) laserMesh.visible = false;
+            }
+
+            // Mover Zumbis em direção ao Robô
+            zombies.forEach((z) => {
+                z.lookAt(robot.position.x, z.position.y, robot.position.z);
+                z.translateZ(zombieSpeed);
+            });
+
+            // Câmera em 3ª Pessoa
+            const cameraOffset = new THREE.Vector3(0, 2.8, -5.0).applyQuaternion(robot.quaternion);
+            camera.position.x = THREE.MathUtils.lerp(camera.position.x, robot.position.x + cameraOffset.x, 0.15);
+            camera.position.y = THREE.MathUtils.lerp(camera.position.y, robot.position.y + cameraOffset.y, 0.15);
+            camera.position.z = THREE.MathUtils.lerp(camera.position.z, robot.position.z + cameraOffset.z, 0.15);
+            camera.lookAt(robot.position.x, robot.position.y + 1.2, robot.position.z);
+
+            neonLight.position.set(robot.position.x, robot.position.y + 2, robot.position.z);
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
